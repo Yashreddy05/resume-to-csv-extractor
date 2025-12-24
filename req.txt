@@ -1,0 +1,7 @@
+langchain
+langchain_google_genai
+streamlit
+dotenv
+python-docx
+pymupdf
+PyPDF2
