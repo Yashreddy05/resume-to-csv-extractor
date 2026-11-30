@@ -2,6 +2,7 @@ import streamlit as st
 from langchain_google_genai import ChatGoogleGenerativeAI
 from dotenv import load_dotenv
 import os
+import tempfile
 import pymupdf
 from zipfile import ZipFile
 from typing import TypedDict, Annotated, Optional
@@ -40,7 +41,18 @@ st.markdown("""
 
 load_dotenv()
 
-os.environ["GOOGLE_API_KEY"] = os.getenv("gemini")
+api_key = os.getenv("gemini") or os.getenv("GOOGLE_API_KEY")
+if not api_key:
+    try:
+        api_key = st.secrets.get("gemini") or st.secrets.get("GOOGLE_API_KEY")
+    except Exception:
+        api_key = None
+
+if not api_key:
+    st.error("Missing Gemini API key. Set `gemini` in `.env` or Streamlit Secrets.")
+    st.stop()
+
+os.environ["GOOGLE_API_KEY"] = api_key
 
 with st.container():
     st.markdown("### 📤 Upload Resumes")
@@ -74,50 +86,49 @@ with st.spinner('loading....'):
     if zip_file:
         name = zip_file.name.lower()
 
-        if name.endswith('zip'):
-            resumes = ZipFile(zip_file)
+        if not name.endswith('.zip'):
+            st.error("Please upload the resumes in a ZIP format.")
+            st.stop()
 
-            # st.write(type(resumes))
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with ZipFile(zip_file) as resumes:
+                resumes.extractall(path=tmpdir)
 
-            resumes.extractall(path=r"C:\Users\reddy\Downloads\Output_Parser\resume_files")
+            for root, _, files in os.walk(tmpdir):
+                if "__MACOSX" in root:
+                    continue
 
+                for each in files:
+                    if each.startswith("._"):
+                        continue
+
+                    file_path = os.path.join(root, each)
+                    ends = each.lower()
+                    resume_text = ""
+
+                    if ends.endswith('.pdf'):
+                        with pymupdf.open(filename=file_path) as pdf:
+                            for page in pdf:
+                                resume_text += page.get_text()
+
+                    elif ends.endswith('.docx'):
+                        doc = docx.Document(docx=file_path)
+                        resume_text = "\n".join(p.text for p in doc.paragraphs)
+
+                    if resume_text.strip():
+                        response = final_model.invoke(resume_text)
+                        results.append(response)
+
+        if results:
+            df = pd.DataFrame(results)
+            st.dataframe(df)
+            csv = df.to_csv(index=False)
+
+            st.download_button(
+                data=csv,
+                label='Click to Download the CSV File',
+                file_name="Data.csv",
+                mime='text/csv',
+            )
         else:
-            raise "Please Upload the Resumes in a Zip Format!!!"
-        
-        resume_text = ''
-        
-        for each in os.listdir(path=r"C:\Users\reddy\Downloads\Output_Parser\resume_files"):
-            ends = each.lower()
-
-            response = ""
-
-            if ends.endswith('.pdf'):
-                pdf = pymupdf.open(filename=r"C:\Users\reddy\Downloads\Output_Parser\resume_files\{}".format(each))
-                
-
-                for page in pdf:
-                    resume_text+= page.get_text()
-                    response = final_model.invoke(resume_text)
-                    # st.write(response)
-            
-                    results.append(response)
-
-            elif ends.endswith('.docx'):
-                doc = docx.Document(docx=r"C:\Users\reddy\Downloads\Output_Parser\resume_files\{}".format(each))
-                resume_text = "\n".join(p.text for p in doc.paragraphs)
-                response = final_model.invoke(resume_text)
-                # st.write(resume_text)
-
-                results.append(response)
-
-        df = pd.DataFrame(results)
-
-        data = st.dataframe(df)
-
-        csv = df.to_csv()
-
-        st.download_button(data=csv,
-                            label='Click to Download the CSV File',
-                            file_name="Data.csv",
-                            mime = 'text/csv'
-                            )
+            st.warning("No PDF or DOCX resumes found in the uploaded ZIP file.")

@@ -1,7 +1,8 @@
 langchain
 langchain_google_genai
 streamlit
-dotenv
+python-dotenv
 python-docx
 pymupdf
+pandas
 PyPDF2
